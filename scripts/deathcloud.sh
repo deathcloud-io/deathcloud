@@ -491,7 +491,7 @@ push() {
 
   pack_files || unreadable
   if [ -n "$left_out" ]; then say "Left out: $left_out."; fi
-  say "Uploading $label: $(counted "$count" file files), $(megabytes "$bytes") MB."
+  say "Uploading $shown_folder: $(counted "$count" file files), $(megabytes "$bytes") MB."
 
   # The clock that matters is tomorrow's, because the cloud dies then.
   offset=$(date -v+24H +%z 2>/dev/null || date -d '+24 hours' +%z 2>/dev/null || date +%z)
