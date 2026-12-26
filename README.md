@@ -20,7 +20,7 @@ Then say what to upload:
 - `/deathcloud the pricing page`
 - `/deathcloud the dist folder`
 
-The first time, a page opens in your browser where you sign in and approve this machine. It shows a code that must match the one your agent printed.
+The first time, your agent shows you a code. Then a page opens in your browser where you sign in and approve this machine. Approve only if the page shows the same code.
 
 DeathCloud takes static files, up to 25 MB and 2,000 files at a time. It needs a Mac or Linux, with `curl` and `tar`.
 

@@ -1,10 +1,13 @@
 #!/bin/bash
 # DeathCloud: uploads a prototype and prints a link to it that dies in 24 hours.
 #
-#   deathcloud.sh push [--entry PAGE] FOLDER_OR_FILE
+#   deathcloud.sh push [--wait] [--entry PAGE] FOLDER_OR_FILE
 #   deathcloud.sh sign-out
 #
-# It ends with 0 when it is done, 10 while it waits for an approval, and 1 when it stopped.
+# It ends with 0 when it is done, 10 when the owner has yet to approve this machine, and 1 when it
+# stopped. An agent may show what a command prints only once it has ended. So a push that needs an
+# approval prints the page's address and the code, and ends at once. The next one, with --wait,
+# opens the page and waits. That way the owner has the code before the page.
 #
 # It talks to deathcloud.io only, changes nothing in the prototype, and never runs anything it is
 # sent. It keeps one key, in ~/.config/deathcloud, which lets this machine upload.
@@ -24,7 +27,7 @@ readonly max_bytes=$((max_megabytes * 1024 * 1024))
 
 server=https://deathcloud.io
 key_name=$agent
-patience=100  # Seconds to wait for an approval in one run.
+patience=100  # Seconds to wait for an approval in one run with --wait.
 work=     # A folder for temporary files. It is deleted at the end.
 running=  # The program that is being waited for.
 sending=  # Set once the upload has started.
@@ -186,7 +189,8 @@ open_page() {
   fi
 }
 
-# Asks for an approval, or sets `kept` to join one that is already waiting on this machine.
+# Asks for an approval, unless another session on this machine just did. Prints the address and the
+# code of the request that counts, and ends. A new request is never waited for in the same run.
 start_request() {
   post "requests?agent=$agent" '' --max-time 30
   case $(value status) in
@@ -199,26 +203,24 @@ start_request() {
   esac
   is_secret "$(value secret)" || unreachable
   cp "$work/answer" "$request_file.$$"
-  # A link is made only when no other session made one first. Then that session's request counts.
-  if ln "$request_file.$$" "$request_file" 2>/dev/null; then
-    say_answer "$request_file"
-    open_page "$(value address "$request_file")"
-  else
-    kept=yes
-  fi
+  # A link is made only when no other session made one first.
+  ln "$request_file.$$" "$request_file" 2>/dev/null
   rm -f "$request_file.$$"
+  say_answer "$request_file" 2>/dev/null
+  exit 10
 }
 
 forget_request() {
   if [ "$(value secret "$request_file" 2>/dev/null)" = "$1" ]; then rm -f "$request_file"; fi
 }
 
-# Leaves this machine's key in `key`. Without one it asks the owner to approve in the browser, and
-# waits for a while.
+# Leaves this machine's key in `key`, or ends. With `wait_for_owner` it opens the page and waits for
+# a while. Without, it asks once and prints the lines of the request.
 approve() {
-  local secret status offset kept='' waited_until=$((SECONDS + patience))
+  local secret status offset waited_until=$SECONDS
+  if [ -n "$wait_for_owner" ]; then waited_until=$((SECONDS + patience)); fi
   offset=$(date +%z)
-  if [ -f "$request_file" ]; then kept=yes; else start_request; fi
+  if [ ! -f "$request_file" ]; then start_request; fi
   while true; do
     secret=$(value secret "$request_file" 2>/dev/null)
     status=
@@ -240,18 +242,20 @@ approve() {
         forget_request "$secret"
         key=$(read_key)
         if [ -n "$key" ]; then return; fi
-        if [ -n "$kept" ] && [ "$status" = expired ]; then
-          kept=
-          start_request
-          continue
-        fi
+        # Nobody waited for a request from an earlier conversation, so a new one takes its place.
+        if [ -z "$wait_for_owner" ] && [ "$status" = expired ]; then start_request; fi
         say_answer
         exit 1
         ;;
       waiting)
-        # The owner may no longer have the lines of a request from an earlier run.
-        if [ -n "$kept" ]; then say_answer "$request_file"; fi
-        kept=
+        if [ -z "$wait_for_owner" ]; then
+          say_answer "$request_file" 2>/dev/null
+          exit 10
+        fi
+        if [ -z "$(value opened "$request_file" 2>/dev/null)" ]; then
+          printf 'opened=yes\n' >>"$request_file"
+          open_page "$(value address "$request_file")"
+        fi
         ;;
       *)
         key=$(read_key)
@@ -436,9 +440,14 @@ pack_files() {
 push() {
   local target folder shown_folder label left_out count bytes key code offset
   entry=
+  wait_for_owner=
   target=
   while [ $# -gt 0 ]; do
     case $1 in
+      --wait)
+        wait_for_owner=yes
+        shift
+        ;;
       --entry)
         [ $# -ge 2 ] || usage
         entry=$2
@@ -491,7 +500,7 @@ push() {
 
   pack_files || unreadable
   if [ -n "$left_out" ]; then say "Left out: $left_out."; fi
-  say "Uploading $label: $(counted "$count" file files), $(megabytes "$bytes") MB."
+  say "Uploading $shown_folder: $(counted "$count" file files), $(megabytes "$bytes") MB."
 
   # The clock that matters is tomorrow's, because the cloud dies then.
   offset=$(date -v+24H +%z 2>/dev/null || date -d '+24 hours' +%z 2>/dev/null || date +%z)
@@ -535,7 +544,7 @@ sign_out() {
 }
 
 usage() {
-  stop 'Use: deathcloud.sh push [--entry PAGE] FOLDER_OR_FILE, or: deathcloud.sh sign-out.'
+  stop 'Use: deathcloud.sh push [--wait] [--entry PAGE] FOLDER_OR_FILE, or: deathcloud.sh sign-out.'
 }
 
 # Only tests set another server. It has to be on this machine, and it never sees the real key.
