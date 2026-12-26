@@ -48,21 +48,23 @@ Never install anything, and never change the owner's source, settings or prototy
 
 ## 3. Tell the owner
 
-Give the owner every line the script prints, word for word, in your own message. The command's output alone may not be visible to them. Then act on how it ended:
+Copy every line the script prints into your own message, unchanged, inside a code block. The command's output alone may not be visible to the owner. Do not sum the lines up, reorder them or leave one out. Write anything of your own outside the block.
 
-| Exit code | What to do |
-| --- | --- |
-| 0 | Done. |
-| 10 | The owner has to approve this machine. See "Approval" below. |
-| 1 | It stopped, and the last lines say why. Do not try again, change files or work around it unless the owner asks. |
+Then act on what the lines say. The script also ends with 0 while it waits for an approval, so 0 alone does not mean that anything was uploaded.
+
+| The lines                                                                | What to do                                                                                                      |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| One starts with "Your DeathCloud is live"                                | Done.                                                                                                           |
+| The last one starts with "Waiting for you to approve" or "Still waiting" | Nothing is uploaded yet. The owner has to approve this machine. See "Approval" below.                           |
+| Anything else, and it ended with 1                                       | It stopped, and the last lines say why. Do not try again, change files or work around it unless the owner asks. |
 
 ### Approval
 
 The script prints a code, and the approval page shows one too. The owner approves only if both are the same, so they need the code before the page opens.
 
-1. Write the script's lines in your message, with the address and the code. Do this before you run anything else.
+1. Before you run anything else, send the owner the script's lines in a code block, as above. Both the address and the code must be in it: on a machine without a browser, the address is the only way to approve.
 2. Run the same command again with `--wait`: `push --wait FOLDER`. It opens the page and waits for up to two minutes.
-3. If it ends with 10 again, give the owner its lines and repeat step 2. Any other code is in the table.
+3. If it is still waiting, give the owner its lines and repeat step 2. Anything else is in the table.
 
 Never add `--wait` to the first run. Never open the page yourself, and never say that the codes match: only the owner can see both.
 
@@ -71,3 +73,5 @@ Never add `--wait` to the first run. Never open the page yourself, and never say
 ```bash
 "${CLAUDE_SKILL_DIR}/scripts/deathcloud.sh" sign-out
 ```
+
+Give the owner its line in the same way.

@@ -4,10 +4,13 @@
 #   deathcloud.sh push [--wait] [--entry PAGE] FOLDER_OR_FILE
 #   deathcloud.sh sign-out
 #
-# It ends with 0 when it is done, 10 when the owner has yet to approve this machine, and 1 when it
-# stopped. An agent may show what a command prints only once it has ended. So a push that needs an
-# approval prints the page's address and the code, and ends at once. The next one, with --wait,
-# opens the page and waits. That way the owner has the code before the page.
+# It ends with 1 when it stopped, and with 0 when nothing went wrong: the cloud is live, or the owner
+# has yet to approve this machine. The lines say which. Waiting ends with 0 because an app may show
+# any other number as a failure.
+#
+# An agent may show what a command prints only once it has ended. So a push that needs an approval
+# prints the page's address and the code, and ends at once. The next one, with --wait, opens the page
+# and waits. That way the owner has the code before the page.
 #
 # It talks to deathcloud.io only, changes nothing in the prototype, and never runs anything it is
 # sent. It keeps one key, in ~/.config/deathcloud, which lets this machine upload.
@@ -19,7 +22,7 @@ umask 077
 # Settings that would change what cd and tar do.
 unset CDPATH TAR_OPTIONS
 
-readonly version=1
+readonly version=2
 readonly agent=claude-code
 readonly max_files=2000
 readonly max_megabytes=25
@@ -207,7 +210,7 @@ start_request() {
   ln "$request_file.$$" "$request_file" 2>/dev/null
   rm -f "$request_file.$$"
   say_answer "$request_file" 2>/dev/null
-  exit 10
+  exit 0
 }
 
 forget_request() {
@@ -250,7 +253,7 @@ approve() {
       waiting)
         if [ -z "$wait_for_owner" ]; then
           say_answer "$request_file" 2>/dev/null
-          exit 10
+          exit 0
         fi
         if [ -z "$(value opened "$request_file" 2>/dev/null)" ]; then
           printf 'opened=yes\n' >>"$request_file"
@@ -269,7 +272,7 @@ approve() {
     if [ $SECONDS -ge $waited_until ]; then
       if [ "$status" != waiting ]; then unreachable; fi
       say_answer
-      exit 10
+      exit 0
     fi
     run sleep 3
   done
