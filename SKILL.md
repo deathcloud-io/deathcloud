@@ -10,7 +10,7 @@ allowed-tools: Bash("${CLAUDE_SKILL_DIR}/scripts/deathcloud.sh" *)
 
 The owner wants a link to a prototype. They said what to upload: $ARGUMENTS
 
-Work out which folder or page that is, then run the script once. The script checks the files, asks the owner to approve this machine the first time, uploads, and prints the link.
+Work out which folder or page that is, then run the script. The script checks the files, uploads them, and prints the link. The first time, the owner has to approve this machine in between.
 
 ## 1. Choose what to upload
 
@@ -48,13 +48,23 @@ Never install anything, and never change the owner's source, settings or prototy
 
 ## 3. Tell the owner
 
-Give the owner every line the script prints, word for word. Then act on how it ended:
+Give the owner every line the script prints, word for word, in your own message. The command's output alone may not be visible to them. Then act on how it ended:
 
 | Exit code | What to do |
 | --- | --- |
 | 0 | Done. |
-| 10 | It is still waiting for approval. Run the same command again, until it ends with another code. |
+| 10 | The owner has to approve this machine. See "Approval" below. |
 | 1 | It stopped, and the last lines say why. Do not try again, change files or work around it unless the owner asks. |
+
+### Approval
+
+The script prints a code, and the approval page shows one too. The owner approves only if both are the same, so they need the code before the page opens.
+
+1. Write the script's lines in your message, with the address and the code. Do this before you run anything else.
+2. Run the same command again with `--wait`: `push --wait FOLDER`. It opens the page and waits for up to two minutes.
+3. If it ends with 10 again, give the owner its lines and repeat step 2. Any other code is in the table.
+
+Never add `--wait` to the first run. Never open the page yourself, and never say that the codes match: only the owner can see both.
 
 ## Sign out
 

@@ -39,8 +39,8 @@ const live = [
   "1 of 30 clouds used this month.",
 ];
 
-/** A machine with an empty home folder, a browser that only takes notes, and a server. */
-async function machine(t, routes) {
+/** A machine that nobody has approved yet: an empty home folder, a browser that only takes notes, and a server. */
+async function newMachine(t, routes) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "deathcloud test ")));
   const server = await startStandIn(routes);
   const keys = join(home, ".config/deathcloud");
@@ -127,6 +127,13 @@ async function machine(t, routes) {
   };
 }
 
+/** A machine that has its key. */
+async function machine(t, routes) {
+  const it = await newMachine(t, routes);
+  it.signIn();
+  return it;
+}
+
 const until = async (ready) => {
   for (let tries = 0; !ready(); tries += 1) {
     assert.ok(tries < 500, "It never happened.");
@@ -134,6 +141,8 @@ const until = async (ready) => {
   }
 };
 
+const push = ["push", "site"];
+const pushAndWait = ["push", "--wait", "site"];
 const site = { "site/index.html": "<h1>Hi</h1>", "site/a/look.css": "a{}" };
 const uploading = "Uploading site: 2 files, 0.1 MB.";
 const asks = (server) => [
@@ -143,17 +152,40 @@ const asks = (server) => [
 ];
 
 describe("approval", { concurrency: true }, () => {
-  test("the first run asks for it, keeps the key and uploads", async (t) => {
-    const it = await machine(t);
+  const still = "Still waiting. The request lasts until 6:05 PM.";
+
+  test("the first run shows the address and the code and ends, and nothing opens yet", async (t) => {
+    const it = await newMachine(t);
     it.write(site);
-    const { code, lines } = await it.run(["push", "site"]);
-    assert.deepEqual(lines, [...asks(it.server), uploading, ...live]);
-    assert.equal(code, 0);
+    // A long patience, so that a run that waited would not end in time.
+    const { code, lines } = await it.run(push, {
+      env: { DEATHCLOUD_WAIT: "600" },
+    });
+    assert.deepEqual([code, lines], [10, asks(it.server)]);
     assert.deepEqual(
       it.server.asked.map(({ route }) => route),
-      ["requests", "claim", "clouds"],
+      ["requests"],
     );
     assert.equal(it.server.to("requests")[0].search, "?agent=claude-code");
+    assert.deepEqual(await it.opened(0), []);
+    assert.equal(statSync(it.requestFile).mode & 0o777, 0o600);
+    assert.deepEqual(readdirSync(it.keys), ["claude-code-test.request"]);
+  });
+
+  test("the run that waits opens the page, keeps the key and uploads", async (t) => {
+    const it = await newMachine(t, {
+      claim: [answers.waiting, answers.approved],
+    });
+    it.write(site);
+    await it.run(push);
+    const { code, lines } = await it.run(pushAndWait, {
+      env: { DEATHCLOUD_WAIT: "20" },
+    });
+    assert.deepEqual([code, lines], [0, [uploading, ...live]]);
+    assert.deepEqual(
+      it.server.asked.map(({ route }) => route),
+      ["requests", "claim", "claim", "clouds"],
+    );
     const [claim] = it.server.to("claim");
     assert.equal(claim.headers.authorization, `Bearer ${secret}`);
     assert.equal(claim.headers["utc-offset"], offsetIn(0));
@@ -174,8 +206,51 @@ describe("approval", { concurrency: true }, () => {
     assert.deepEqual(readdirSync(it.at("temporary")), []);
   });
 
+  test("a new request is never waited for in the run that makes it", async (t) => {
+    const it = await newMachine(t);
+    it.write(site);
+    const { code, lines } = await it.run(pushAndWait);
+    assert.deepEqual([code, lines], [10, asks(it.server)]);
+    assert.equal(it.server.to("claim").length, 0);
+    assert.deepEqual(await it.opened(0), []);
+  });
+
+  test("runs that wait too long end with 10, open one page and make one request", async (t) => {
+    const it = await newMachine(t, { claim: answers.waiting });
+    it.write(site);
+    await it.run(push);
+    for (let runs = 0; runs < 2; runs += 1) {
+      const { code, lines } = await it.run(pushAndWait);
+      assert.deepEqual([code, lines], [10, [still]]);
+    }
+    assert.equal((await it.opened(1)).length, 1);
+    assert.equal(it.server.to("requests").length, 1);
+    assert.equal(it.server.to("clouds").length, 0);
+  });
+
+  test("another conversation gets the same address and code before it waits", async (t) => {
+    const it = await newMachine(t, { claim: answers.waiting });
+    it.write(site);
+    const first = await it.run(push);
+    const second = await it.run(push);
+    assert.deepEqual([second.code, second.lines], [10, first.lines]);
+    assert.equal(it.server.to("requests").length, 1);
+    assert.deepEqual(await it.opened(0), []);
+  });
+
+  test("an approval that came between two runs is used, with or without --wait", async (t) => {
+    for (const words of [push, pushAndWait]) {
+      const it = await newMachine(t);
+      it.write(site);
+      await it.run(push);
+      const { code, lines } = await it.run(words);
+      assert.deepEqual([code, lines], [0, [uploading, ...live]]);
+      assert.deepEqual(await it.opened(0), []);
+    }
+  });
+
   test("the time of death uses tomorrow's distance from UTC, and waiting uses today's", async (t) => {
-    const it = await machine(t);
+    const it = await newMachine(t);
     it.write(site);
     // A clock on the day before the clocks change, for a Mac's date and for Linux's.
     it.write({
@@ -183,85 +258,64 @@ describe("approval", { concurrency: true }, () => {
         '#!/bin/bash\ncase "$*" in *24*) echo -0700 ;; *) echo -0800 ;; esac\n',
     });
     chmodSync(it.at("bin/date"), 0o755);
-    await it.run(["push", "site"]);
+    await it.run(push);
+    await it.run(pushAndWait);
     assert.equal(it.server.to("claim")[0].headers["utc-offset"], "-0800");
     assert.equal(it.server.to("clouds")[0].fields["utc-offset"], "-0700");
   });
 
-  test("a later run does not ask again, and mends the modes", async (t) => {
+  test("a machine with a key does not ask again, and mends the modes", async (t) => {
     const it = await machine(t);
     it.write(site);
-    it.signIn();
-    chmodSync(it.keyFile, 0o644);
-    chmodSync(it.keys, 0o755);
-    const { lines } = await it.run(["push", "site"]);
-    assert.deepEqual(lines, [uploading, ...live]);
+    for (const words of [push, pushAndWait]) {
+      chmodSync(it.keyFile, 0o644);
+      chmodSync(it.keys, 0o755);
+      const { lines } = await it.run(words);
+      assert.deepEqual(lines, [uploading, ...live]);
+      assert.equal(statSync(it.keyFile).mode & 0o777, 0o600);
+      assert.equal(statSync(it.keys).mode & 0o777, 0o700);
+    }
     assert.deepEqual(await it.opened(0), []);
-    assert.equal(statSync(it.keyFile).mode & 0o777, 0o600);
-    assert.equal(statSync(it.keys).mode & 0o777, 0o700);
-  });
-
-  test("a run that waits too long ends with 10, and the next one goes on", async (t) => {
-    const it = await machine(t, { claim: [answers.waiting, answers.approved] });
-    it.write(site);
-    const first = await it.run(["push", "site"]);
-    assert.equal(first.code, 10);
-    assert.deepEqual(first.lines, [
-      ...asks(it.server),
-      "Still waiting. The request lasts until 6:05 PM.",
-    ]);
-    assert.equal(statSync(it.requestFile).mode & 0o777, 0o600);
-    assert.equal(it.server.to("clouds").length, 0);
-    const second = await it.run(["push", "site"]);
-    assert.equal(second.code, 0);
-    assert.deepEqual(second.lines, [uploading, ...live]);
-    assert.equal(it.server.to("requests").length, 1);
-    assert.equal((await it.opened(1)).length, 1);
-    assert.equal(existsSync(it.requestFile), false);
-  });
-
-  test("a later run that still waits shows the address and the code again", async (t) => {
-    const it = await machine(t, { claim: answers.waiting });
-    it.write(site);
-    const first = await it.run(["push", "site"]);
-    const second = await it.run(["push", "site"]);
-    assert.equal(second.code, 10);
-    assert.deepEqual(second.lines, first.lines);
-    assert.equal((await it.opened(1)).length, 1);
   });
 
   test("Deny ends it, and the run after that asks anew", async (t) => {
-    const it = await machine(t, { claim: [answers.denied, answers.approved] });
+    const it = await newMachine(t, { claim: answers.denied });
     it.write(site);
-    const { code, lines } = await it.run(["push", "site"]);
-    assert.equal(code, 1);
-    assert.equal(lines.at(-1), "Denied. Nothing was uploaded.");
+    await it.run(push);
+    const { code, lines } = await it.run(pushAndWait);
+    assert.deepEqual([code, lines], [1, ["Denied. Nothing was uploaded."]]);
     assert.equal(existsSync(it.requestFile), false);
     assert.equal(existsSync(it.keyFile), false);
-    assert.equal((await it.run(["push", "site"])).code, 0);
+    assert.equal((await it.run(push)).code, 10);
     assert.equal(it.server.to("requests").length, 2);
   });
 
-  test("a request that expires says so, and an old one is replaced", async (t) => {
-    const it = await machine(t, {
-      claim: [answers.waiting, answers.expired, answers.expired],
-    });
+  test("a request that expires during the wait says so, and does not start another", async (t) => {
+    const it = await newMachine(t, { claim: answers.expired });
     it.write(site);
-    await it.run(["push", "site"]);
-    const { code, lines } = await it.run(["push", "site"]);
-    assert.equal(code, 1);
-    assert.deepEqual(lines, [
-      ...asks(it.server),
-      "The request expired. Run the command again.",
-    ]);
-    assert.equal(it.server.to("requests").length, 2);
+    await it.run(push);
+    const { code, lines } = await it.run(pushAndWait);
+    assert.deepEqual(
+      [code, lines],
+      [1, ["The request expired. Run the command again."]],
+    );
+    assert.equal(it.server.to("requests").length, 1);
     assert.equal(existsSync(it.requestFile), false);
   });
 
-  test("two runs at once share one request and both upload", async (t) => {
+  test("an expired request from an earlier conversation is replaced", async (t) => {
+    const it = await newMachine(t, { claim: answers.expired });
+    it.write(site);
+    await it.run(push);
+    const { code, lines } = await it.run(push);
+    assert.deepEqual([code, lines], [10, asks(it.server)]);
+    assert.equal(it.server.to("requests").length, 2);
+  });
+
+  test("two sessions at once share one request and both upload", async (t) => {
     let claimed = false;
     let calls = 0;
-    const it = await machine(t, {
+    const it = await newMachine(t, {
       claim: () => {
         calls += 1;
         if (calls <= 2) return answers.waiting;
@@ -271,31 +325,52 @@ describe("approval", { concurrency: true }, () => {
       },
     });
     it.write(site);
+    await it.run(push);
     const options = { env: { DEATHCLOUD_WAIT: "20" } };
     const both = await Promise.all([
-      it.run(["push", "site"], options),
-      it.run(["push", "site"], options),
+      it.run(pushAndWait, options),
+      it.run(pushAndWait, options),
     ]);
     for (const { code, lines } of both) {
-      assert.equal(code, 0);
-      assert.deepEqual(lines, [...asks(it.server), uploading, ...live]);
+      assert.deepEqual([code, lines], [0, [uploading, ...live]]);
     }
-    assert.equal((await it.opened(1)).length, 1);
+    assert.equal(it.server.to("requests").length, 1);
     assert.equal(it.server.to("clouds").length, 2);
+  });
+
+  test("two first runs at once show one code, and it is the one that counts", async (t) => {
+    let number = 0;
+    const it = await newMachine(t, {
+      requests: () => {
+        number += 1;
+        return answer(
+          { status: "waiting", secret, address: "https://x.example" },
+          [`code ${number}`],
+        );
+      },
+      claim: answers.waiting,
+    });
+    it.write(site);
+    const both = await Promise.all([it.run(push), it.run(push)]);
+    assert.deepEqual(both[0].lines, both[1].lines);
+    assert.match(
+      readFileSync(it.requestFile, "utf8"),
+      new RegExp(`^say=${both[0].lines[0]}$`, "m"),
+    );
   });
 
   test("too many requests on the server's side print its line", async (t) => {
     const line = "Too many tries. Try again in an hour.";
-    const it = await machine(t, {
+    const it = await newMachine(t, {
       requests: answer({ status: "limited" }, [line], 429),
     });
     it.write(site);
-    const { code, lines } = await it.run(["push", "site"]);
+    const { code, lines } = await it.run(push);
     assert.deepEqual([code, lines], [1, [line]]);
   });
 
   test("an address that is no approval page is never opened", async (t) => {
-    const it = await machine(t, {
+    const it = await newMachine(t, {
       claim: answers.waiting,
       requests: answer({
         status: "waiting",
@@ -304,14 +379,15 @@ describe("approval", { concurrency: true }, () => {
       }),
     });
     it.write(site);
-    assert.equal((await it.run(["push", "site"])).code, 10);
+    await it.run(push);
+    assert.equal((await it.run(pushAndWait)).code, 10);
     assert.deepEqual(await it.opened(0), []);
   });
 
-  test("nobody is sent to the browser when the key could not be kept", async (t) => {
-    const it = await machine(t);
+  test("nobody is asked to approve when the key could not be kept", async (t) => {
+    const it = await newMachine(t);
     it.write({ ...site, ".config": "a file in the way" });
-    const { code, lines } = await it.run(["push", "site"]);
+    const { code, lines } = await it.run(push);
     assert.equal(code, 1);
     assert.deepEqual(lines, [
       `This machine cannot keep its key: ${it.keys} cannot be written to.`,
@@ -321,10 +397,11 @@ describe("approval", { concurrency: true }, () => {
   });
 
   test("XDG_CONFIG_HOME moves the key", async (t) => {
-    const it = await machine(t);
+    const it = await newMachine(t);
     it.write(site);
     const env = { XDG_CONFIG_HOME: it.at("settings") };
-    await it.run(["push", "site"], { env });
+    await it.run(push, { env });
+    await it.run(pushAndWait, { env });
     assert.ok(existsSync(it.at("settings/deathcloud/claude-code-test.key")));
     assert.equal(existsSync(it.keys), false);
   });
@@ -364,7 +441,6 @@ describe("the server's answers to an upload", { concurrency: true }, () => {
     test(`${name}: its lines, code 1, and the key ${keepsKey ? "stays" : "goes"}`, async (t) => {
       const it = await machine(t, { clouds });
       it.write(site);
-      it.signIn();
       const { code, lines } = await it.run(["push", "site"]);
       assert.equal(code, 1);
       assert.deepEqual(lines, [uploading, ...says]);
@@ -381,7 +457,6 @@ describe("the server's answers to an upload", { concurrency: true }, () => {
       },
     });
     it.write(site);
-    it.signIn();
     const { code, lines } = await it.run(["push", "site"]);
     assert.deepEqual([code, lines], [1, [uploading, noAnswer]]);
   });
@@ -395,7 +470,6 @@ describe("the server's answers to an upload", { concurrency: true }, () => {
     });
     const { randomBytes } = await import("node:crypto");
     it.write({ ...site, "site/big.bin": randomBytes(20 * megabyte) });
-    it.signIn();
     const { code, lines } = await it.run(["push", "site"]);
     assert.equal(code, 1);
     assert.deepEqual(lines.slice(1), refused);
@@ -406,13 +480,12 @@ describe("the server's answers to an upload", { concurrency: true }, () => {
       clouds: answer({ status: "live" }, ["Live\u001b[2J\u0007 caf\u00e9"]),
     });
     it.write(site);
-    it.signIn();
     const { lines } = await it.run(["push", "site"]);
     assert.equal(lines.at(-1), "Live[2J caf\u00e9");
   });
 
   test("without a connection nothing was uploaded, with a key or without", async (t) => {
-    const it = await machine(t);
+    const it = await newMachine(t);
     it.write(site);
     it.server.close();
     const first = await it.run(["push", "site"]);
@@ -438,7 +511,6 @@ describe("files", { concurrency: true }, () => {
       "site/a/RUN.BAT": "x",
     });
     symlinkSync("/etc/hosts", it.at("site/hosts"));
-    it.signIn();
     const { code, lines } = await it.run(["push", "site"]);
     assert.equal(code, 0);
     assert.equal(
@@ -455,7 +527,6 @@ describe("files", { concurrency: true }, () => {
   test("one thing left out reads as one, and .git goes without a word", async (t) => {
     const it = await machine(t);
     it.write({ ...site, "site/.git/config": "x", "site/.env": "x" });
-    it.signIn();
     const { lines } = await it.run(["push", "site"]);
     assert.equal(lines[0], "Left out: 1 hidden file or folder.");
     rmSync(it.at("site/.env"));
@@ -473,7 +544,6 @@ describe("files", { concurrency: true }, () => {
       "two\nlines.txt",
     ];
     it.write(Object.fromEntries(names.map((name) => [`site/${name}`, name])));
-    it.signIn();
     assert.equal((await it.run(["push", "site"])).code, 0);
     const uploaded = it.uploaded();
     assert.deepEqual(Object.keys(uploaded).sort(), [...names].sort());
@@ -484,7 +554,6 @@ describe("files", { concurrency: true }, () => {
     const it = await machine(t);
     it.write(site);
     linkSync(it.at("site/a/look.css"), it.at("site/a/same.css"));
-    it.signIn();
     await it.run(["push", "site"]);
     const { archive } = it.server.to("clouds")[0];
     const list = String(
@@ -498,7 +567,6 @@ describe("files", { concurrency: true }, () => {
   test("the archive does not name the owner's user", async (t) => {
     const it = await machine(t);
     it.write(site);
-    it.signIn();
     await it.run(["push", "site"]);
     const { archive } = it.server.to("clouds")[0];
     const { gunzipSync } = await import("node:zlib");
@@ -516,7 +584,6 @@ describe("files", { concurrency: true }, () => {
   test("the project's files are the same afterwards", async (t) => {
     const it = await machine(t);
     it.write({ ...site, "site/build.sh": "x" });
-    it.signIn();
     const look = () =>
       execFileSync("find", [
         it.at("site"),
@@ -570,13 +637,11 @@ describe("files", { concurrency: true }, () => {
       "site/monkey": "x",
       "site/pem.js": "x",
     });
-    it.signIn();
     assert.equal((await it.run(["push", "site"])).code, 0);
   });
 
   test("a folder needs index.html, or one page, or a page that is named", async (t) => {
     const it = await machine(t);
-    it.signIn();
     const noPage =
       "There is no page to open in site. DeathCloud needs a folder with an index.html, or one HTML file.";
     mkdirSync(it.at("site"));
@@ -596,7 +661,6 @@ describe("files", { concurrency: true }, () => {
 
   test("2,000 files go up and 2,001 do not", async (t) => {
     const it = await machine(t);
-    it.signIn();
     it.write({ "site/index.html": "x" });
     for (let file = 1; file < 2000; file += 1) {
       writeFileSync(it.at(`site/${file}.txt`), "");
@@ -613,7 +677,6 @@ describe("files", { concurrency: true }, () => {
 
   test("25 MB go up, and one byte more names the largest files", async (t) => {
     const it = await machine(t);
-    it.signIn();
     it.write({
       "site/index.html": "12345",
       "site/a.bin": Buffer.alloc(10 * megabyte),
@@ -644,7 +707,6 @@ describe("files", { concurrency: true }, () => {
       "Downloads/mock up.html": "<h1>One</h1>",
       "Downloads/tax.pdf": "x",
     });
-    it.signIn();
     const { code, lines } = await it.run(["push", "Downloads/mock up.html"]);
     assert.equal(code, 0);
     assert.equal(lines[0], "Uploading mock up: 1 file, 0.1 MB.");
@@ -657,7 +719,6 @@ describe("files", { concurrency: true }, () => {
     async (t) => {
       const it = await machine(t);
       it.write(site);
-      it.signIn();
       for (const path of ["site/a", "site/a/look.css"]) {
         chmodSync(it.at(path), 0);
         const { code, lines } = await it.run(["push", "site"]);
@@ -670,7 +731,6 @@ describe("files", { concurrency: true }, () => {
 
   test("whole folders of a person are refused", async (t) => {
     const it = await machine(t);
-    it.signIn();
     it.write({
       "Downloads/index.html": "x",
       "Desktop/a/index.html": "x",
@@ -716,7 +776,6 @@ describe("the label", { concurrency: true }, () => {
     test(`is ${name}`, async (t) => {
       const it = await machine(t);
       it.write({ [`${folder}/index.html`]: "x", "repo/.git/config": "x" });
-      it.signIn();
       const { code, lines } = await it.run(["push", "."], {
         cwd: it.at(folder),
       });
@@ -736,7 +795,6 @@ describe("the label", { concurrency: true }, () => {
     test(`is sent as it is and not printed when it is not plain: ${label}`, async (t) => {
       const it = await machine(t);
       it.write({ [`${label}/index.html`]: "x" });
-      it.signIn();
       const { code, lines } = await it.run(["push", "."], {
         cwd: it.at(label),
       });
@@ -752,7 +810,6 @@ describe("the label", { concurrency: true }, () => {
   test("is not the home folder's repository", async (t) => {
     const it = await machine(t);
     it.write({ ...site, ".git/config": "x" });
-    it.signIn();
     await it.run(["push", "site"]);
     assert.equal(it.server.to("clouds")[0].fields.label, "site");
   });
@@ -762,7 +819,6 @@ describe("safety", { concurrency: true }, () => {
   test("another server is refused, and gets nothing", async (t) => {
     const it = await machine(t);
     it.write(site);
-    it.signIn();
     for (const DEATHCLOUD_URL of [
       "https://deathcloud.io.example",
       "http://example.com:80",
@@ -783,7 +839,7 @@ describe("safety", { concurrency: true }, () => {
   });
 
   test("a server for tests never gets the real key", async (t) => {
-    const it = await machine(t);
+    const it = await newMachine(t);
     it.write({ ...site, ".config/deathcloud/claude-code.key": "real" });
     await it.run(["push", "site"]);
     for (const { headers } of it.server.asked) {
@@ -797,12 +853,14 @@ describe("safety", { concurrency: true }, () => {
     const list = () => {
       programs += execFileSync("ps", ["-axww", "-o", "command"]);
     };
-    const it = await machine(t, {
+    const it = await newMachine(t, {
       claim: () => (list(), answers.approved),
       clouds: () => (list(), answers.live),
     });
     it.write(site);
-    const { out } = await it.run(["push", "site"]);
+    const first = await it.run(push);
+    const second = await it.run(pushAndWait);
+    const out = first.out + second.out;
     assert.match(programs, /curl .*api\/agent\/claim/);
     assert.match(programs, /curl .*api\/agent\/clouds/);
     for (const text of [out, programs]) {
@@ -818,7 +876,6 @@ describe("safety", { concurrency: true }, () => {
       ".curlrc": 'url = "http://127.0.0.1:1/"\nuser-agent = "mine"\n',
       "other/site/index.html": "wrong",
     });
-    it.signIn();
     const { code, lines } = await it.run(["push", "site"], {
       env: { CDPATH: it.at("other"), CURL_HOME: it.home },
     });
@@ -831,9 +888,10 @@ describe("safety", { concurrency: true }, () => {
     ["while the server is slow", () => null],
   ])
     test(`stopped ${name} for approval, it says that nothing was uploaded`, async (t) => {
-      const it = await machine(t, { claim });
+      const it = await newMachine(t, { claim });
       it.write(site);
-      const { child, done } = it.start(["push", "site"], {
+      await it.run(push);
+      const { child, done } = it.start(pushAndWait, {
         env: { DEATHCLOUD_WAIT: "60" },
       });
       await until(() => it.server.to("claim").length === 1);
@@ -847,7 +905,6 @@ describe("safety", { concurrency: true }, () => {
   test("stopped during the upload, it says that nobody knows", async (t) => {
     const it = await machine(t, { clouds: () => null });
     it.write(site);
-    it.signIn();
     const { child, done } = it.start(["push", "site"]);
     await until(() => it.server.to("clouds").length === 1);
     child.kill("SIGTERM");
@@ -865,7 +922,6 @@ describe("safety", { concurrency: true }, () => {
 describe("signing out", { concurrency: true }, () => {
   test("ends the key on the server and deletes it here", async (t) => {
     const it = await machine(t);
-    it.signIn();
     const { code, lines } = await it.run(["sign-out"]);
     assert.deepEqual(
       [code, lines],
@@ -877,7 +933,7 @@ describe("signing out", { concurrency: true }, () => {
   });
 
   test("without a key says so", async (t) => {
-    const it = await machine(t);
+    const it = await newMachine(t);
     const { code, lines } = await it.run(["sign-out"]);
     assert.deepEqual([code, lines], [0, ["This machine is not signed in."]]);
     assert.deepEqual(it.server.asked, []);
@@ -885,7 +941,6 @@ describe("signing out", { concurrency: true }, () => {
 
   test("without a connection keeps the key", async (t) => {
     const it = await machine(t);
-    it.signIn();
     it.server.close();
     const { code, lines } = await it.run(["sign-out"]);
     assert.deepEqual([code, lines], [1, [unreachable]]);
@@ -910,19 +965,25 @@ describe("SKILL.md", () => {
       skill.matchAll(/^"\$\{CLAUDE_SKILL_DIR\}(\/scripts\/\S+)" (.+)$/gm),
       ([, path, args]) => [path, args],
     );
-    const inline = Array.from(
-      skill.matchAll(/`(push --entry .+?)`/g),
-      ([, args]) => ["/scripts/deathcloud.sh", args],
-    );
+    const inline = Array.from(skill.matchAll(/`(push --.+?)`/g), ([, args]) => [
+      "/scripts/deathcloud.sh",
+      args,
+    ]);
     assert.deepEqual(
       [...shown, ...inline].map(([, args]) => args),
-      ["push FOLDER", "sign-out", "push --entry pricing.html FOLDER"],
+      [
+        "push FOLDER",
+        "sign-out",
+        "push --entry pricing.html FOLDER",
+        "push --wait FOLDER",
+      ],
     );
     for (const [path, args] of [...shown, ...inline]) {
       assert.equal(join(root, path), script);
       const words = args
         .split(" ")
         .map((word) => (word === "FOLDER" ? "site" : word));
+      it.signIn();
       assert.equal((await it.run(words)).code, 0);
     }
   });
@@ -935,6 +996,7 @@ describe("SKILL.md", () => {
       ["upload", "site"],
       ["push"],
       ["push", "--entry"],
+      ["push", "--wait"],
       ["push", "--force", "site"],
       ["push", "site", "site"],
       ["sign-out", "now"],
@@ -945,7 +1007,7 @@ describe("SKILL.md", () => {
         [
           1,
           [
-            "Use: deathcloud.sh push [--entry PAGE] FOLDER_OR_FILE, or: deathcloud.sh sign-out.",
+            "Use: deathcloud.sh push [--wait] [--entry PAGE] FOLDER_OR_FILE, or: deathcloud.sh sign-out.",
             nothing,
           ],
         ],
