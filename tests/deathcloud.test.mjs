@@ -151,9 +151,9 @@ const asks = (server) => [
   "Waiting for you to approve in the browser.",
 ];
 
-describe("approval", { concurrency: true }, () => {
-  const still = "Still waiting. The request lasts until 6:05 PM.";
+const still = "Still waiting. The request lasts until 6:05 PM.";
 
+describe("approval", { concurrency: true }, () => {
   test("the first run shows the address and the code and ends, and nothing opens yet", async (t) => {
     const it = await newMachine(t);
     it.write(site);
@@ -161,7 +161,7 @@ describe("approval", { concurrency: true }, () => {
     const { code, lines } = await it.run(push, {
       env: { DEATHCLOUD_WAIT: "600" },
     });
-    assert.deepEqual([code, lines], [10, asks(it.server)]);
+    assert.deepEqual([code, lines], [0, asks(it.server)]);
     assert.deepEqual(
       it.server.asked.map(({ route }) => route),
       ["requests"],
@@ -195,7 +195,7 @@ describe("approval", { concurrency: true }, () => {
       label: "site",
       entry: "",
       "utc-offset": offsetIn(24),
-      version: "1",
+      version: "2",
     });
     assert.deepEqual(await it.opened(1), [it.server.url + it.server.page]);
 
@@ -210,18 +210,18 @@ describe("approval", { concurrency: true }, () => {
     const it = await newMachine(t);
     it.write(site);
     const { code, lines } = await it.run(pushAndWait);
-    assert.deepEqual([code, lines], [10, asks(it.server)]);
+    assert.deepEqual([code, lines], [0, asks(it.server)]);
     assert.equal(it.server.to("claim").length, 0);
     assert.deepEqual(await it.opened(0), []);
   });
 
-  test("runs that wait too long end with 10, open one page and make one request", async (t) => {
+  test("runs that wait too long end with 0, open one page and make one request", async (t) => {
     const it = await newMachine(t, { claim: answers.waiting });
     it.write(site);
     await it.run(push);
     for (let runs = 0; runs < 2; runs += 1) {
       const { code, lines } = await it.run(pushAndWait);
-      assert.deepEqual([code, lines], [10, [still]]);
+      assert.deepEqual([code, lines], [0, [still]]);
     }
     assert.equal((await it.opened(1)).length, 1);
     assert.equal(it.server.to("requests").length, 1);
@@ -233,7 +233,7 @@ describe("approval", { concurrency: true }, () => {
     it.write(site);
     const first = await it.run(push);
     const second = await it.run(push);
-    assert.deepEqual([second.code, second.lines], [10, first.lines]);
+    assert.deepEqual([second.code, second.lines], [0, first.lines]);
     assert.equal(it.server.to("requests").length, 1);
     assert.deepEqual(await it.opened(0), []);
   });
@@ -286,7 +286,7 @@ describe("approval", { concurrency: true }, () => {
     assert.deepEqual([code, lines], [1, ["Denied. Nothing was uploaded."]]);
     assert.equal(existsSync(it.requestFile), false);
     assert.equal(existsSync(it.keyFile), false);
-    assert.equal((await it.run(push)).code, 10);
+    assert.equal((await it.run(push)).code, 0);
     assert.equal(it.server.to("requests").length, 2);
   });
 
@@ -308,7 +308,7 @@ describe("approval", { concurrency: true }, () => {
     it.write(site);
     await it.run(push);
     const { code, lines } = await it.run(push);
-    assert.deepEqual([code, lines], [10, asks(it.server)]);
+    assert.deepEqual([code, lines], [0, asks(it.server)]);
     assert.equal(it.server.to("requests").length, 2);
   });
 
@@ -380,7 +380,7 @@ describe("approval", { concurrency: true }, () => {
     });
     it.write(site);
     await it.run(push);
-    assert.equal((await it.run(pushAndWait)).code, 10);
+    assert.equal((await it.run(pushAndWait)).code, 0);
     assert.deepEqual(await it.opened(0), []);
   });
 
@@ -880,7 +880,7 @@ describe("safety", { concurrency: true }, () => {
       env: { CDPATH: it.at("other"), CURL_HOME: it.home },
     });
     assert.deepEqual([code, lines], [0, [uploading, ...live]]);
-    assert.equal(it.server.asked[0].headers["user-agent"], "deathcloud/1");
+    assert.equal(it.server.asked[0].headers["user-agent"], "deathcloud/2");
   });
 
   for (const [name, claim] of [
@@ -986,6 +986,32 @@ describe("SKILL.md", () => {
       it.signIn();
       assert.equal((await it.run(words)).code, 0);
     }
+  });
+
+  test("it tells done from waiting by lines that the script really prints", async (t) => {
+    const it = await newMachine(t, {
+      claim: [answers.waiting, answers.approved],
+    });
+    it.write(site);
+    const named = (row) =>
+      Array.from(
+        skill
+          .match(new RegExp(`^\\| ${row}.*?\\|`, "m"))[0]
+          .matchAll(/"(.+?)"/g),
+        ([, start]) => start,
+      );
+    const [done, ...otherDone] = named("One starts with");
+    const [asked, waiting, ...otherWaiting] = named("The last one starts with");
+    assert.deepEqual([...otherDone, ...otherWaiting], []);
+
+    const first = await it.run(push);
+    const second = await it.run(pushAndWait);
+    const third = await it.run(pushAndWait);
+    assert.ok(first.lines.at(-1).startsWith(asked));
+    assert.ok(second.lines.at(-1).startsWith(waiting));
+    assert.ok(third.lines.some((line) => line.startsWith(done)));
+    for (const { lines } of [first, second])
+      assert.ok(!lines.some((line) => line.startsWith(done)));
   });
 
   test("a command that makes no sense uploads nothing", async (t) => {

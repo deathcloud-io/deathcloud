@@ -32,7 +32,9 @@ DeathCloud takes static files, up to 25 MB and 2,000 files at a time. It needs a
 - This machine's distance from UTC, so that times are right for you
 - The version of this package
 
-Your prototype is never changed. These stay on your machine and are left out: hidden files and folders, `node_modules`, links and shell scripts. A file that looks like a private key or a password file stops the upload.
+Your files are never changed. The page your reviewers open gets one script from DeathCloud, so that they can leave comments on it.
+
+These stay on your machine and are left out: hidden files and folders, `node_modules`, links and shell scripts. A file that looks like a private key or a password file stops the upload.
 
 ## The key
 
