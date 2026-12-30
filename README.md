@@ -34,7 +34,12 @@ DeathCloud takes static files, up to 25 MB and 2,000 files at a time. It needs a
 
 Your files are never changed. The page your reviewers open gets one script from DeathCloud, so that they can leave comments on it.
 
-These stay on your machine and are left out: hidden files and folders, `node_modules`, links and shell scripts. A file that looks like a private key or a password file stops the upload.
+These stay on your machine and are left out: hidden files and folders, `node_modules`, links and shell scripts.
+
+The script looks at the files' names before anything is sent, and stops when it finds one of these:
+
+- **A file that may hold a secret,** by its name: a private key, a password file, or anything like `.env` or `prod.env`. It does not look inside files, so a password written into a page is not found.
+- **A project's source.** That is a folder with code that a build or a server turns into pages, such as `.tsx`, `.vue`, `.php` or `.py`, or with the settings of such a project. Name the folder with the built pages instead. A folder of plain pages with a `package.json` beside them is fine.
 
 ## The key
 
