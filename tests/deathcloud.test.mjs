@@ -1209,7 +1209,7 @@ describe("SKILL.md", () => {
 
   describe("a static copy", () => {
     const part = skill.split("## A static copy\n")[1].split("\n## Sign out")[0];
-    const copyFolder = part.match(/^copy=.+$/m)[0];
+    const newFolder = part.match(/^```bash\n(.+)\n```$/m)[1];
 
     test("the agent asks, waits for a yes and only then writes", () => {
       const places = [
@@ -1217,7 +1217,7 @@ describe("SKILL.md", () => {
         "Stop there and wait for a yes.",
         '"This project needs a server to run. DeathCloud takes static files only. Nothing was uploaded."',
         "### Write the copy",
-        copyFolder,
+        newFolder,
         "### Upload it",
         '"This is a copy with made-up data, not your running app."',
         "the path of the copy's folder",
@@ -1271,15 +1271,14 @@ describe("SKILL.md", () => {
       const project = it.at("work/invented-app");
       const look = () => execFileSync("find", [project]).toString();
       const before = look();
-      const copy = execFileSync(
-        "/bin/bash",
-        ["-c", copyFolder.replace("PROJECT", "invented-app")],
-        {
-          cwd: project,
-          encoding: "utf8",
-          env: { ...process.env, TMPDIR: it.at("temporary") },
-        },
-      ).trim();
+      const made = execFileSync("/bin/bash", ["-c", newFolder], {
+        cwd: project,
+        encoding: "utf8",
+      }).trim();
+      t.after(() => rmSync(made, { recursive: true }));
+      assert.ok(!realpathSync(made).startsWith(project));
+      const copy = join(made, "invented-app");
+      mkdirSync(copy);
       const pages = {
         "index.html":
           '<link rel="stylesheet" href="look.css"><h1>Your name</h1><input aria-label="Name"><a href="step-2.html">Continue</a>',

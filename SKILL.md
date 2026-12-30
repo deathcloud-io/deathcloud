@@ -79,11 +79,13 @@ Stop there and wait for a yes. What the owner typed to start this command is not
 
 ### Write the copy
 
-Make a new folder outside the project, with the project's name in place of PROJECT. The cloud's label comes from it. The command prints the folder's path:
+This command makes a new folder outside the project and prints its path:
 
 ```bash
-copy="$(mktemp -d)/PROJECT" && mkdir "$copy" && echo "$copy"
+mktemp -d
 ```
+
+Write the copy into a folder inside it that has the project's name. The cloud's label comes from that name.
 
 - Read the code and the styles of the pages the owner agreed to, and write down what those pages show. Use the project's own CSS, fonts and pictures.
 - Write one HTML file for each page. The first one is `index.html`.
