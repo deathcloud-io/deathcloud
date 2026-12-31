@@ -75,7 +75,9 @@ For pages that need a server, such as an app with a database or a sign-in. The c
 
 Tell the owner that these pages need a server. Name the pages you would copy, in the order a visitor sees them, so that the owner can strike some out. Then say: "I can make a static copy of these pages with made-up data and upload that. Your project is not changed."
 
-Stop there and wait for a yes. What the owner typed to start this command is not a yes. If they say no, say: "This project needs a server to run. DeathCloud takes static files only. Nothing was uploaded."
+When a build makes the project's styles, look for its finished stylesheets first: see "Styles that a build makes" below. If there are none, add: "Your project has no finished build, so I would write its styles by hand and the copy may look a little different. For a closer copy, build the project first and tell me when it is done."
+
+Stop there and wait for a yes. What the owner typed to start this command is not a yes. If they build the project and say so, that is a yes: look for its stylesheets again. If they say no, say: "This project needs a server to run. DeathCloud takes static files only. Nothing was uploaded."
 
 ### Write the copy
 
@@ -87,12 +89,25 @@ mktemp -d
 
 Write the copy into a folder inside it that has the project's name. The cloud's label comes from that name.
 
-- Read the code and the styles of the pages the owner agreed to, and write down what those pages show. Use the project's own CSS, fonts and pictures.
+- Read the code and the styles of the pages the owner agreed to, and write down what those pages show. Use the project's own fonts and pictures, and its own CSS unless a build makes it.
 - Write one HTML file for each page. The first one is `index.html`.
 - Link the pages with plain links to the next and the previous file, such as `<a href="step-2.html">Continue</a>`. Use no `<form>`, and give no input a `name`, so that nothing a reviewer types is sent.
 - Use as little script as the look needs, and none that calls a server. Load nothing from another site.
 - Make up all data yourself: invented names, addresses that end in `example.com`, round amounts. Take none from the project's seeds, fixtures, tests, logs or screenshots.
 - Leave out loading, empty and error states unless the owner asked for them.
+
+### Styles that a build makes
+
+With Tailwind or Sass, for example, the project's CSS files do not work in a browser as they are.
+
+- Use the finished stylesheets of the last production build, such as the `.css` files in `.next/static`, `dist` or `build`. From a build's folder copy only the stylesheets that the pages use, and the fonts and pictures they name. Change the addresses in them to the copies beside them.
+- Drop the comment in a stylesheet that names a source map.
+- Never use a stylesheet that a development server made. It is in a folder such as `.next/dev`, or it has comments that name the project's files or folders of this machine.
+- Look up every class of the copy in those stylesheets. Write what is missing by hand, as plain CSS in a file of its own, from the project's theme.
+- If there is no finished stylesheet, write all of it by hand in the same way.
+- Do not run the build, Tailwind or any other tool for this.
+
+### What you never do for it
 
 To write the copy, never:
 
@@ -110,6 +125,8 @@ Run the script as in step 2, with the copy's folder as FOLDER. Give the owner it
 
 - "This is a copy with made-up data, not your running app."
 - the path of the copy's folder
+- where the styles come from, if a build makes them: the last build, with its date, or written by hand
+- if you used a build's stylesheet: that it is the whole project's, so class names of other pages are in it
 - what you left out, and anything you were not sure looks the same
 
 ## Sign out
