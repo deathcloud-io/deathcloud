@@ -20,13 +20,15 @@ Then say what to upload:
 - `/deathcloud the pricing page`
 - `/deathcloud the dist folder`
 
+If the pages need a server to run, your agent offers to write a static copy of them with made-up data, in a folder outside your project. It starts only after you say yes. Claude Code may then ask for your permission to make that folder, to write into it and to run the upload.
+
 The first time, your agent shows you a code. Then a page opens in your browser where you sign in and approve this machine. Approve only if the page shows the same code.
 
 DeathCloud takes static files, up to 25 MB and 2,000 files at a time. It needs a Mac or Linux, with `curl` and `tar`.
 
 ## What is sent
 
-- The files of the folder or page you name
+- The files of the folder or page you name, or of the static copy you said yes to
 - The name of the project's folder, as the cloud's label
 - The page to open first, if you named one
 - This machine's distance from UTC, so that times are right for you

@@ -195,7 +195,7 @@ describe("approval", { concurrency: true }, () => {
       label: "site",
       entry: "",
       "utc-offset": offsetIn(24),
-      version: "3",
+      version: "4",
     });
     assert.deepEqual(await it.opened(1), [it.server.url + it.server.page]);
 
@@ -1073,7 +1073,7 @@ describe("safety", { concurrency: true }, () => {
       env: { CDPATH: it.at("other"), CURL_HOME: it.home },
     });
     assert.deepEqual([code, lines], [0, [uploading, ...live]]);
-    assert.equal(it.server.asked[0].headers["user-agent"], "deathcloud/3");
+    assert.equal(it.server.asked[0].headers["user-agent"], "deathcloud/4");
   });
 
   for (const [name, claim] of [
@@ -1205,6 +1205,115 @@ describe("SKILL.md", () => {
     assert.ok(third.lines.some((line) => line.startsWith(done)));
     for (const { lines } of [first, second])
       assert.ok(!lines.some((line) => line.startsWith(done)));
+  });
+
+  describe("a static copy", () => {
+    const part = skill.split("## A static copy\n")[1].split("\n## Sign out")[0];
+    const newFolder = part.match(/^```bash\n(.+)\n```$/m)[1];
+
+    test("the agent asks, waits for a yes and only then writes", () => {
+      const places = [
+        '"I can make a static copy of these pages with made-up data and upload that. Your project is not changed."',
+        "Stop there and wait for a yes.",
+        '"This project needs a server to run. DeathCloud takes static files only. Nothing was uploaded."',
+        "### Write the copy",
+        newFolder,
+        "### Upload it",
+        '"This is a copy with made-up data, not your running app."',
+        "the path of the copy's folder",
+      ].map((words) => part.indexOf(words));
+      assert.ok(!places.includes(-1), String(places));
+      assert.deepEqual(
+        places,
+        [...places].sort((a, b) => a - b),
+      );
+    });
+
+    test("whether the pages need a server is settled before anything is built", () => {
+      const offer = skill.indexOf('see "A static copy" below');
+      assert.ok(offer > 0 && offer < skill.indexOf("building it first"));
+    });
+
+    test("it names what the agent never does and never puts in", () => {
+      const never = part.split("never:\n")[1].split("\n\nPut none")[0];
+      for (const words of [
+        "start the app",
+        "sign in",
+        "open a database",
+        "`.env`",
+        "the app's API",
+      ]) {
+        assert.ok(never.includes(words), words);
+      }
+      const [, kept] = part.match(/^Put none of these .+: (.+)$/m);
+      for (const words of [
+        "source",
+        "settings",
+        "keys",
+        "tokens",
+        "cookies",
+        "real names",
+        "account numbers",
+        "signed-in account",
+      ]) {
+        assert.ok(kept.includes(words), words);
+      }
+    });
+
+    test("its folder lies outside the project, and the copy goes up under the project's name", async (t) => {
+      const it = await machine(t);
+      it.write({
+        "work/invented-app/.git/config": "x",
+        "work/invented-app/package.json": '{"dependencies":{"next":"1"}}',
+        "work/invented-app/app/onboarding/page.tsx": "x",
+        "work/invented-app/.env": "SECRET=1",
+      });
+      const project = it.at("work/invented-app");
+      const look = () => execFileSync("find", [project]).toString();
+      const before = look();
+      const made = execFileSync("/bin/bash", ["-c", newFolder], {
+        cwd: project,
+        encoding: "utf8",
+      }).trim();
+      t.after(() => rmSync(made, { recursive: true }));
+      assert.ok(!realpathSync(made).startsWith(project));
+      const copy = join(made, "invented-app");
+      mkdirSync(copy);
+      const pages = {
+        "index.html":
+          '<link rel="stylesheet" href="look.css"><h1>Your name</h1><input aria-label="Name"><a href="step-2.html">Continue</a>',
+        "step-2.html":
+          '<link rel="stylesheet" href="look.css"><h1>Your plan</h1><a href="index.html">Back</a>',
+        "look.css": "a{}",
+      };
+      for (const [name, text] of Object.entries(pages)) {
+        writeFileSync(join(copy, name), text);
+      }
+      assert.equal(look(), before);
+      const { code, lines } = await it.run(["push", copy], { cwd: project });
+      assert.deepEqual(
+        [code, lines],
+        [0, ["Uploading invented-app: 3 files, 0.1 MB.", ...live]],
+      );
+      assert.equal(it.server.to("clouds")[0].fields.label, "invented-app");
+      assert.deepEqual(
+        Object.fromEntries(
+          Object.entries(it.uploaded()).map(([name, data]) => [
+            name,
+            `${data}`,
+          ]),
+        ),
+        pages,
+      );
+
+      // A copy into which the project's own files have slipped goes nowhere.
+      for (const name of ["page.tsx", ".env"]) {
+        writeFileSync(join(copy, name), "x");
+        assert.equal((await it.run(["push", copy])).code, 1, name);
+        rmSync(join(copy, name));
+      }
+      assert.equal(it.server.to("clouds").length, 1);
+    });
   });
 
   test("a command that makes no sense uploads nothing", async (t) => {
