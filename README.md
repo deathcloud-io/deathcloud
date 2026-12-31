@@ -20,7 +20,7 @@ Then say what to upload:
 - `/deathcloud the pricing page`
 - `/deathcloud the dist folder`
 
-If the pages need a server to run, your agent offers to write a static copy of them with made-up data, in a folder outside your project. It starts only after you say yes.
+If the pages need a server to run, your agent offers to write a static copy of them with made-up data, in a folder outside your project. It starts only after you say yes. Claude Code may then ask for your permission to make that folder, to write into it and to run the upload.
 
 The first time, your agent shows you a code. Then a page opens in your browser where you sign in and approve this machine. Approve only if the page shows the same code.
 
