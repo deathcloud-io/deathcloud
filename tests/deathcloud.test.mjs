@@ -195,7 +195,7 @@ describe("approval", { concurrency: true }, () => {
       label: "site",
       entry: "",
       "utc-offset": offsetIn(24),
-      version: "4",
+      version: "5",
     });
     assert.deepEqual(await it.opened(1), [it.server.url + it.server.page]);
 
@@ -1073,7 +1073,7 @@ describe("safety", { concurrency: true }, () => {
       env: { CDPATH: it.at("other"), CURL_HOME: it.home },
     });
     assert.deepEqual([code, lines], [0, [uploading, ...live]]);
-    assert.equal(it.server.asked[0].headers["user-agent"], "deathcloud/4");
+    assert.equal(it.server.asked[0].headers["user-agent"], "deathcloud/5");
   });
 
   for (const [name, claim] of [
@@ -1214,6 +1214,7 @@ describe("SKILL.md", () => {
     test("the agent asks, waits for a yes and only then writes", () => {
       const places = [
         '"I can make a static copy of these pages with made-up data and upload that. Your project is not changed."',
+        '"Your project has no finished build, so I would write its styles by hand and the copy may look a little different. For a closer copy, build the project first and tell me when it is done."',
         "Stop there and wait for a yes.",
         '"This project needs a server to run. DeathCloud takes static files only. Nothing was uploaded."',
         "### Write the copy",
@@ -1221,6 +1222,8 @@ describe("SKILL.md", () => {
         "### Upload it",
         '"This is a copy with made-up data, not your running app."',
         "the path of the copy's folder",
+        "the last build, with its date, or written by hand",
+        "it is the whole project's, so class names of other pages are in it",
       ].map((words) => part.indexOf(words));
       assert.ok(!places.includes(-1), String(places));
       assert.deepEqual(
@@ -1258,6 +1261,54 @@ describe("SKILL.md", () => {
       ]) {
         assert.ok(kept.includes(words), words);
       }
+    });
+
+    test("styles come from a production build or from the agent's hand, and nothing is run for them", () => {
+      const styles = part
+        .split("### Styles that a build makes\n")[1]
+        .split("\n### ")[0];
+      for (const words of [
+        "finished stylesheets of the last production build",
+        "copy only the stylesheets that the pages use, and the fonts and pictures they name",
+        "Drop the comment in a stylesheet that names a source map.",
+        "Never use a stylesheet that a development server made.",
+        "`.next/dev`",
+        "folders of this machine",
+        "Write what is missing by hand",
+        "Do not run the build, Tailwind or any other tool for this.",
+      ]) {
+        assert.ok(styles.includes(words), words);
+      }
+    });
+
+    test("a build's stylesheet goes up with its font and picture, and the build's folder does not", async (t) => {
+      const it = await machine(t);
+      const pages = {
+        "index.html":
+          '<link rel="stylesheet" href="styles/app.css"><p class="p-2.5 bg-[#e8a317]">Hello</p>',
+        "styles/app.css":
+          "@font-face{font-family:face;src:url(face.woff2)}.p-2\\.5{padding:10px}.bg-\\[\\#e8a317\\]{background:#e8a317 url(paper.svg)}",
+        "styles/face.woff2": "font",
+        "styles/paper.svg": "<svg/>",
+      };
+      for (const [name, text] of Object.entries({
+        ...pages,
+        ".next/static/app.css": "a{}",
+        ".next/server/page.js": "x",
+      })) {
+        it.write({ [`work/invented-app/${name}`]: text });
+      }
+      const { code } = await it.run(["push", it.at("work/invented-app")]);
+      assert.equal(code, 0);
+      assert.deepEqual(
+        Object.fromEntries(
+          Object.entries(it.uploaded()).map(([name, data]) => [
+            name,
+            `${data}`,
+          ]),
+        ),
+        pages,
+      );
     });
 
     test("its folder lies outside the project, and the copy goes up under the project's name", async (t) => {

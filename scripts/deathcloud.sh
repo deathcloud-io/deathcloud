@@ -22,7 +22,7 @@ umask 077
 # Settings that would change what cd and tar do.
 unset CDPATH TAR_OPTIONS
 
-readonly version=4
+readonly version=5
 readonly agent=claude-code
 readonly max_files=2000
 readonly max_megabytes=25
