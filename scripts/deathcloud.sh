@@ -22,7 +22,7 @@ umask 077
 # Settings that would change what cd and tar do.
 unset CDPATH TAR_OPTIONS
 
-readonly version=2
+readonly version=3
 readonly agent=claude-code
 readonly max_files=2000
 readonly max_megabytes=25
@@ -324,12 +324,63 @@ find_label() {
   printf '%s' "${folder##*/}"
 }
 
+# Files that hold keys, passwords or signed-in sessions. DeathCloud's server has the same list.
+readonly secret_names='^\.env|\.env(\.(local|dev|development|prod|production|staging|test))?$|^(id_(rsa|dsa|ecdsa|ed25519)(_sk)?|credentials(\.(json|csv|ini|xml|ya?ml))?|secrets?\.(json|toml|ya?ml)|client_secret.*\.json|service[-_]?account.*\.json|.*firebase-adminsdk.*\.json|rootkey\.csv|.*accesskeys\.csv|htpasswd|kubeconfig)$|\.(pem|key|p8|p12|pfx|jks|keystore|kdbx|ppk|gpg|ovpn|keychain|keychain-db|tfvars|tfstate|har)$'
+
+# Files that a build or a server turns into pages, or that set one up. No browser runs them. The
+# server has these three lists too.
+readonly source_endings='\.(tsx?|mts|cts|vue|svelte|astro|php|phtml|py|rb|erb|go|rs|java|kts?|cs|cshtml|razor|exs?|heex|swift|dart|scala|ejs|pug|njk|liquid|twig|j2|prisma|sql|sqlite3?)$'
+readonly source_names='^((next|nuxt|vite|svelte|astro|remix|vue|webpack|rollup|parcel|gatsby|drizzle)[.-]config\.[cm]?[jt]s|tsconfig.*\.json|angular\.json|hugo\.(toml|ya?ml|json)|dockerfile|(docker-)?compose\.ya?ml|procfile|requirements\.txt|pyproject\.toml|gemfile|composer\.json|go\.mod|cargo\.toml|pom\.xml|build\.gradle)$'
+readonly source_packages='"(next|nuxt|vite|astro|gatsby|parcel|webpack|react-scripts|@angular/core|@sveltejs/kit|@remix-run/[a-z-]+|@react-router/[a-z-]+|@nestjs/core|express|fastify|koa|hono|pg|mysql2?|mongodb|mongoose|sqlite3|better-sqlite3|prisma|@prisma/client|drizzle-orm|sequelize)"[[:space:]]*:'
+
+# Stops when the listed files look like a project's source. `sign` is the first file that gave it
+# away, or empty.
+refuse_source() {
+  if [ -z "$sign" ] && [ -n "$has_package" ]; then
+    if [ -z "$has_top_page" ] || [ -n "$has_jsx" ] || grep -Eq "$source_packages" package.json; then
+      sign=package.json
+    fi
+  fi
+  if [ -z "$sign" ]; then return; fi
+  sign=$(plain_name "$sign")
+  stop "This looks like a project's source, because of ${sign:-a file in the folder}. Name the folder with the built pages instead."
+}
+
+# Whether the page that opens is among the listed files: the one that was named, or index.html, or
+# the only page there is. A name can also be an address inside a single-page app. The server decides
+# about letters outside ASCII, which have more than one spelling.
+has_page() {
+  local rest=$entry/ part path wanted=
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    rest=${rest#*/}
+    case $part in
+      '' | .) ;;
+      ..) return 1 ;;
+      *) wanted=$wanted${wanted:+/}$part ;;
+    esac
+  done
+  if [ -z "$wanted" ]; then
+    [ -n "$has_index" ] || [ "$pages" -eq 1 ]
+    return
+  fi
+  if [[ $wanted == *[!\ -~]* ]]; then return 0; fi
+  while IFS= read -r -d '' path; do
+    case $path in
+      "./$wanted") if [[ $wanted =~ \.[Hh][Tt][Mm][Ll]?$ ]]; then return 0; fi ;;
+      "./$wanted/index.html" | "./$wanted.html") return 0 ;;
+    esac
+  done <"$work/files"
+  [ -n "$has_index" ] && [ ${#wanted} -le 500 ] && [[ $wanted != *\\* ]] &&
+    ! [[ $wanted =~ \.[A-Za-z0-9]+$ ]]
+}
+
 # Lists what a folder holds and leaves out what never belongs to a prototype: hidden files,
 # installed packages, links and shell scripts. Leaves the files in $work/files, their number in
 # `count`, and what was left out in `left_out`.
 list_files() {
   local path name hidden=0 packages=0 links=0 scripts=0
-  local secret='^(id_(rsa|dsa|ecdsa|ed25519)|credentials(\.json)?|client_secret.*\.json|service[-_]?account.*\.json)$|\.(pem|key|p12|pfx|jks|keystore|kdbx|ppk)$'
+  local sign='' segment='' has_package='' has_top_page='' has_jsx='' has_index='' has_video=''
   local pages=0
   count=0
   shopt -s nocasematch
@@ -349,17 +400,35 @@ list_files() {
 
   find . -mindepth 1 \( -name '.*' -o -name node_modules \) -prune -o -type f -print0 \
     >"$work/found" 2>/dev/null || unreadable
+  # A settings file stops the upload although it is hidden, so that nobody believes it went along.
+  find . -mindepth 1 \( -type d -name '.*' -o -name node_modules \) -prune -o \
+    -type f -iname '.env*' -print0 >>"$work/found" 2>/dev/null || unreadable
   while IFS= read -r -d '' path; do
-    if [[ ${path##*/} =~ $secret ]]; then
+    name=${path##*/}
+    if [[ $name =~ $secret_names ]]; then
       name=$(plain_name "$path")
       stop "${name:-A file in the folder} looks like a private key or a password file. Take it out of the folder and try again."
     fi
+    case $name in
+      *.d.ts) ;;
+      # Also the ending of a piece of video, which has a list beside it.
+      *.ts) segment=${segment:-$path} ;;
+      *.m3u8) has_video=yes ;;
+      *.jsx) has_jsx=yes ;;
+      *) if [[ $name =~ $source_endings || $name =~ $source_names ]]; then sign=${sign:-$path}; fi ;;
+    esac
+    # These two compare letter by letter, as the server does.
+    if [ "$path" = ./package.json ]; then has_package=yes; fi
+    if [ "$path" = ./index.html ]; then has_index=yes; fi
     case $path in
       *.sh | *.bash | *.command | *.bat | *.cmd | *.ps1)
         scripts=$((scripts + 1))
         continue
         ;;
-      *.html | *.htm) pages=$((pages + 1)) ;;
+      *.html | *.htm)
+        pages=$((pages + 1))
+        if [ "$path" = "./$name" ]; then has_top_page=yes; fi
+        ;;
     esac
     count=$((count + 1))
     printf '%s\0' "$path" >&3
@@ -367,9 +436,10 @@ list_files() {
 
   shopt -u nocasematch
 
-  # The server looks for the page that was named. Without a name it opens index.html, or the only
-  # page there is.
-  if [ $count -eq 0 ] || { [ -z "$entry" ] && [ ! -f index.html ] && [ $pages -ne 1 ]; }; then
+  if [ -z "$has_video" ]; then sign=${sign:-$segment}; fi
+  refuse_source
+
+  if ! has_page; then
     stop "There is no page to open in $shown_folder. DeathCloud needs a folder with an index.html, or one HTML file."
   fi
   if [ $count -gt $max_files ]; then
